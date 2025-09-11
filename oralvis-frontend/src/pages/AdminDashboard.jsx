@@ -352,7 +352,7 @@ const AdminDashboard = () => {
     const currentDate = new Date().toLocaleDateString('en-GB');
     
     doc.text(`Name: ${selectedSubmission.name}`, 10, 35);
-    doc.text(`Phone: ${selectedSubmission.email}`, 120, 35);
+    doc.text(`Phone: ${selectedSubmission.email}`, 80, 35);
     doc.text(`Date: ${currentDate}`, 160, 35);
     
     // Screening Report Section
@@ -360,10 +360,10 @@ const AdminDashboard = () => {
     doc.setFont("helvetica", "bold");
     doc.text('SCREENING REPORT:', 10, 55);
     
-    // Get the annotated image from canvas
+    // Get the annotated image from canvas with reduced quality for PDF
     const canvas = canvasRef.current;
     if (canvas) {
-      const imageData = canvas.toDataURL('image/jpeg', 1.0);
+      const imageData = canvas.toDataURL('image/jpeg', 0.7);
       const imgWidth = 180;
       const imgHeight = 120;
       
@@ -382,8 +382,12 @@ const AdminDashboard = () => {
         legendX = 10;
       }
       
-      // Draw color box
-      doc.setFillColor(value.color.substring(1, 3), value.color.substring(3, 5), value.color.substring(5, 7));
+      // Draw color box - convert hex to RGB
+      const hexColor = value.color.substring(1); // Remove #
+      const r = parseInt(hexColor.substring(0, 2), 16);
+      const g = parseInt(hexColor.substring(2, 4), 16);  
+      const b = parseInt(hexColor.substring(4, 6), 16);
+      doc.setFillColor(r, g, b);
       doc.rect(legendX, legendStartY + Math.floor(index / 4) * 8, 4, 4, 'F');
       
       // Add label
@@ -405,8 +409,12 @@ const AdminDashboard = () => {
     usedAnnotations.forEach((annotationType) => {
       const info = annotationTypes[annotationType];
       if (info) {
-        // Color box
-        doc.setFillColor(info.color.substring(1, 3), info.color.substring(3, 5), info.color.substring(5, 7));
+        // Color box - convert hex to RGB  
+        const hexColor = info.color.substring(1); // Remove #
+        const r = parseInt(hexColor.substring(0, 2), 16);
+        const g = parseInt(hexColor.substring(2, 4), 16);
+        const b = parseInt(hexColor.substring(4, 6), 16);
+        doc.setFillColor(r, g, b);
         doc.rect(10, recY, 4, 4, 'F');
         
         // Treatment text
@@ -436,9 +444,9 @@ const AdminDashboard = () => {
         headers: { 'x-auth-token': token },
       };
       
-      // Get the annotated image data
+      // Get the annotated image data with reduced quality to manage payload size
       const canvas = canvasRef.current;
-      const annotatedImageData = canvas.toDataURL('image/jpeg', 1.0);
+      const annotatedImageData = canvas.toDataURL('image/jpeg', 0.8);
       
       const updateData = {
         annotations: annotations,

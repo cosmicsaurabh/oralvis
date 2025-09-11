@@ -12,8 +12,13 @@ dotenv.config();
 connectDB();
 
 // Init Middleware
-app.use(express.json({ extended: false }));
-app.use(cors());
+app.use(express.json({ extended: false, limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(cors({
+  origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'],
+  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-auth-token']
+}));
 
 app.get('/', (req, res) => res.send('API Running'));
 
