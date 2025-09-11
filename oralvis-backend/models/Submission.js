@@ -6,6 +6,18 @@ const SubmissionSchema = new mongoose.Schema({
     ref: 'User',
     required: true,
   },
+  name: {
+    type: String,
+    required: true,
+  },
+  patientId: {
+    type: String,
+    required: true,
+  },
+  email: {
+    type: String,
+    required: true,
+  },
   details: {
     type: String,
     required: true,
@@ -17,6 +29,10 @@ const SubmissionSchema = new mongoose.Schema({
   annotatedImage: {
     type: String, // URL to the annotated image
   },
+  annotations: {
+    type: Array, // Store annotation data
+    default: []
+  },
   reportPdf: {
     type: String, // URL to the generated PDF
   },
@@ -26,8 +42,8 @@ const SubmissionSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['pending', 'reviewed'],
-    default: 'pending',
+    enum: ['uploaded', 'annotated', 'reported'],
+    default: 'uploaded',
   }
 });
 

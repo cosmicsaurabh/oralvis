@@ -7,11 +7,27 @@ const AdminDashboard = () => {
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedSubmission, setSelectedSubmission] = useState(null);
+  const [showAnnotationSection, setShowAnnotationSection] = useState(false);
   const canvasRef = useRef(null);
   const navigate = useNavigate();
   const imageRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
-  const [lines, setLines] = useState([]);
+  const [annotations, setAnnotations] = useState([]);
+  const [currentTool, setCurrentTool] = useState('rectangle');
+  const [currentAnnotationType, setCurrentAnnotationType] = useState('caries');
+  const [startPos, setStartPos] = useState(null);
+  const [imageScale, setImageScale] = useState({ scale: 1, offsetX: 0, offsetY: 0, drawWidth: 600, drawHeight: 400 });
+
+  // Annotation types with colors matching the demo
+  const annotationTypes = {
+    caries: { color: '#FF6B6B', label: 'Caries/Decay', treatment: 'Filling or Crown treatment recommended' },
+    stains: { color: '#FF8C42', label: 'Stains', treatment: 'Teeth cleaning and polishing' },
+    inflammation: { color: '#8B4513', label: 'Inflamed/Red gums', treatment: 'Scaling and root planing' },
+    recession: { color: '#A0522D', label: 'Receded gums', treatment: 'Gum grafting or periodontal therapy' },
+    maligned: { color: '#FFD700', label: 'Maligned teeth', treatment: 'Braces or Clear Aligner' },
+    attrition: { color: '#40E0D0', label: 'Attrition', treatment: 'Filing/Night Guard' },
+    crowns: { color: '#FF1493', label: 'Crown issues', treatment: 'Crown replacement or repair' }
+  };
 
   const handleLogout = () => {
     localStorage.removeItem('token');
@@ -23,6 +39,7 @@ const AdminDashboard = () => {
       try {
         const token = localStorage.getItem('token');
         if (!token) {
+          console.log('No token found, redirecting to login');
           navigate('/login');
           return;
         }
@@ -30,11 +47,15 @@ const AdminDashboard = () => {
         const config = {
           headers: { 'x-auth-token': token },
         };
+        console.log('Fetching submissions...');
         const response = await axios.get('http://localhost:5000/api/submissions', config);
+        console.log('Submissions fetched:', response.data);
         setSubmissions(response.data);
       } catch (err) {
         console.error('Failed to fetch submissions:', err.response?.data?.msg || err);
+        if (err.response?.status === 401) {
         navigate('/login');
+        }
       } finally {
         setLoading(false);
       }
@@ -43,41 +64,159 @@ const AdminDashboard = () => {
   }, [navigate]);
 
   useEffect(() => {
-    if (selectedSubmission) {
+    if (selectedSubmission && canvasRef.current) {
       const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d');
       const img = new Image();
       img.crossOrigin = "anonymous";
-      img.src = selectedSubmission.originalImage;
-      imageRef.current = img;
-
-      img.onload = () => {
-        // Set canvas dimensions to match the image
-        canvas.width = img.width;
-        canvas.height = img.height;
-        ctx.drawImage(img, 0, 0);
+      
+      const loadAndDrawImage = (image) => {
+        // Canvas is fixed at 600x400, scale image to fit
+        const canvasWidth = 600;
+        const canvasHeight = 400;
         
-        // Redraw lines on top
-        lines.forEach(line => {
-          ctx.strokeStyle = line.color;
-          ctx.lineWidth = line.width;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.beginPath();
-          ctx.moveTo(line.points[0], line.points[1]);
-          for (let i = 2; i < line.points.length; i += 2) {
-            ctx.lineTo(line.points[i], line.points[i+1]);
-          }
-          ctx.stroke();
-        });
+        // Calculate scaling to fit image in canvas while maintaining aspect ratio
+        const scaleX = canvasWidth / image.width;
+        const scaleY = canvasHeight / image.height;
+        const scale = Math.min(scaleX, scaleY);
+        
+        const drawWidth = image.width * scale;
+        const drawHeight = image.height * scale;
+        const offsetX = (canvasWidth - drawWidth) / 2;
+        const offsetY = (canvasHeight - drawHeight) / 2;
+        
+        // Store scaling information for later use
+        setImageScale({ scale, offsetX, offsetY, drawWidth, drawHeight });
+        
+        // Clear canvas and set white background
+        ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+        
+        // Draw the image scaled and centered
+        ctx.drawImage(image, offsetX, offsetY, drawWidth, drawHeight);
+        
+        // Store reference to loaded image
+        imageRef.current = image;
+        
+        // Redraw all existing annotations
+        drawAnnotations(ctx, { scale, offsetX, offsetY, drawWidth, drawHeight });
+        
+        console.log('Image loaded and drawn successfully');
+      };
+
+      // Try direct S3 URL first, fallback to proxy if CORS fails
+      const directUrl = selectedSubmission.originalImage;
+      const proxyUrl = `http://localhost:3001/proxy-image?url=${encodeURIComponent(directUrl)}`;
+      
+      img.src = directUrl;
+      
+      img.onload = () => {
+        console.log('✅ Direct S3 image loaded successfully');
+        loadAndDrawImage(img);
+      };
+
+      img.onerror = () => {
+        console.log('Direct S3 URL failed, trying CORS proxy...');
+        
+        // Try loading through CORS proxy
+        const proxyImg = new Image();
+        proxyImg.crossOrigin = "anonymous";
+        proxyImg.src = proxyUrl;
+        
+        proxyImg.onload = () => {
+          console.log('✅ Image loaded successfully through CORS proxy');
+          loadAndDrawImage(proxyImg);
+        };
+        
+        proxyImg.onerror = () => {
+          console.error('❌ Both direct S3 and proxy failed to load image');
+          
+          // Show error message on canvas
+          const canvas = canvasRef.current;
+          const ctx = canvas.getContext('2d');
+          
+          ctx.clearRect(0, 0, 600, 400);
+          ctx.fillStyle = '#f3f4f6';
+          ctx.fillRect(0, 0, 600, 400);
+          
+          ctx.fillStyle = '#6b7280';
+          ctx.font = '16px Arial';
+          ctx.textAlign = 'center';
+          ctx.fillText('Image failed to load', 300, 180);
+          ctx.fillText('Please check your internet connection', 300, 200);
+          ctx.fillText('or start the CORS proxy server', 300, 220);
+        };
       };
     }
-  }, [selectedSubmission, lines]);
+  }, [selectedSubmission]);
+
+  // Helper function to draw annotations
+  const drawAnnotations = (ctx, scaleInfo) => {
+          annotations.forEach(annotation => {
+            ctx.strokeStyle = annotation.color;
+      ctx.fillStyle = annotation.color + '40'; // Semi-transparent fill
+      ctx.lineWidth = 2;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            
+            if (annotation.type === 'rectangle') {
+              ctx.strokeRect(annotation.x, annotation.y, annotation.width, annotation.height);
+              ctx.fillRect(annotation.x, annotation.y, annotation.width, annotation.height);
+            } else if (annotation.type === 'circle') {
+              ctx.beginPath();
+              const radius = Math.sqrt(annotation.width * annotation.width + annotation.height * annotation.height) / 2;
+              ctx.arc(annotation.x + annotation.width/2, annotation.y + annotation.height/2, radius, 0, 2 * Math.PI);
+              ctx.stroke();
+              ctx.fill();
+            } else if (annotation.type === 'freehand') {
+              ctx.beginPath();
+        if (annotation.points && annotation.points.length >= 2) {
+              ctx.moveTo(annotation.points[0], annotation.points[1]);
+              for (let i = 2; i < annotation.points.length; i += 2) {
+                ctx.lineTo(annotation.points[i], annotation.points[i+1]);
+              }
+              ctx.stroke();
+        }
+            }
+          });
+        };
+        
+  // Re-draw canvas when annotations change
+  useEffect(() => {
+    if (selectedSubmission && imageRef.current && canvasRef.current) {
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      const img = imageRef.current;
+      
+      // Clear and redraw everything
+      ctx.clearRect(0, 0, 600, 400);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 600, 400);
+      
+      // Redraw image with stored scaling
+      ctx.drawImage(img, imageScale.offsetX, imageScale.offsetY, imageScale.drawWidth, imageScale.drawHeight);
+      
+      // Redraw annotations
+      drawAnnotations(ctx, imageScale);
+    }
+  }, [annotations, imageScale]);
 
   const handleSelectSubmission = (submission) => {
+    console.log('Opening annotation section for submission:', submission._id);
     setSelectedSubmission(submission);
-    setLines([]); // Clear any previous lines
+    setAnnotations(submission.annotations || []); // Load existing annotations if any
+    setShowAnnotationSection(true);
   };
+
+  const handleBackToSubmissions = () => {
+    setSelectedSubmission(null);
+    setShowAnnotationSection(false);
+    setAnnotations([]);
+    setIsDrawing(false);
+    setStartPos(null);
+  };
+
 
   const getCanvasRelativePosition = (e) => {
     const canvas = canvasRef.current;
@@ -93,46 +232,243 @@ const AdminDashboard = () => {
   const handleMouseDown = (e) => {
     setIsDrawing(true);
     const pos = getCanvasRelativePosition(e);
-    setLines([...lines, { points: [pos.x, pos.y], color: 'red', width: 5 }]);
+    setStartPos(pos);
+
+    if (currentTool === 'freehand') {
+      const newAnnotation = {
+        id: Date.now(),
+        type: 'freehand',
+        annotationType: currentAnnotationType,
+        color: annotationTypes[currentAnnotationType].color,
+        points: [pos.x, pos.y],
+        label: annotationTypes[currentAnnotationType].label
+      };
+      setAnnotations([...annotations, newAnnotation]);
+    }
   };
 
   const handleMouseMove = (e) => {
     if (!isDrawing) return;
     const pos = getCanvasRelativePosition(e);
-    let lastLine = lines[lines.length - 1];
-    if (lastLine) {
-      lastLine.points = [...lastLine.points, pos.x, pos.y];
-      setLines([...lines]);
+
+    if (currentTool === 'freehand') {
+      const newAnnotations = [...annotations];
+      const lastAnnotation = newAnnotations[newAnnotations.length - 1];
+      if (lastAnnotation && lastAnnotation.type === 'freehand') {
+        lastAnnotation.points = [...lastAnnotation.points, pos.x, pos.y];
+        setAnnotations(newAnnotations);
+      }
+    } else {
+      // For shapes, we'll draw a preview
+      redrawCanvas(pos);
     }
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e) => {
+    if (!isDrawing) return;
     setIsDrawing(false);
+    
+    const pos = getCanvasRelativePosition(e);
+    
+    if (currentTool === 'rectangle' || currentTool === 'circle') {
+      const newAnnotation = {
+        id: Date.now(),
+        type: currentTool,
+        annotationType: currentAnnotationType,
+        color: annotationTypes[currentAnnotationType].color,
+        x: Math.min(startPos.x, pos.x),
+        y: Math.min(startPos.y, pos.y),
+        width: Math.abs(pos.x - startPos.x),
+        height: Math.abs(pos.y - startPos.y),
+        label: annotationTypes[currentAnnotationType].label
+      };
+      setAnnotations([...annotations, newAnnotation]);
+    }
+  };
+
+  const redrawCanvas = (currentPos) => {
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const img = imageRef.current;
+    
+    if (!img || !canvas) return;
+    
+    // Clear canvas and set white background
+    ctx.clearRect(0, 0, 600, 400);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 600, 400);
+    
+    // Redraw image with proper scaling
+    ctx.drawImage(img, imageScale.offsetX, imageScale.offsetY, imageScale.drawWidth, imageScale.drawHeight);
+    
+    // Redraw existing annotations
+    drawAnnotations(ctx, imageScale);
+    
+    // Draw preview for current shape while drawing
+    if (isDrawing && startPos && currentPos && (currentTool === 'rectangle' || currentTool === 'circle')) {
+      ctx.strokeStyle = annotationTypes[currentAnnotationType].color;
+      ctx.fillStyle = annotationTypes[currentAnnotationType].color + '40';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      
+      const x = Math.min(startPos.x, currentPos.x);
+      const y = Math.min(startPos.y, currentPos.y);
+      const width = Math.abs(currentPos.x - startPos.x);
+      const height = Math.abs(currentPos.y - startPos.y);
+      
+      if (currentTool === 'rectangle') {
+        ctx.strokeRect(x, y, width, height);
+        ctx.fillRect(x, y, width, height);
+      } else if (currentTool === 'circle') {
+        ctx.beginPath();
+        const radius = Math.sqrt(width * width + height * height) / 2;
+        ctx.arc(x + width/2, y + height/2, radius, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.fill();
+      }
+    }
   };
   
-  const handleGeneratePdf = () => {
+  const handleGeneratePdf = async () => {
     const doc = new jsPDF();
-    const submissionId = selectedSubmission._id;
-    const details = selectedSubmission.details;
-  
-    // Add text and details to the PDF
-    doc.setFontSize(16);
-    doc.text('OralVis Report', 10, 15);
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    
+    // Header with purple background
+    doc.setFillColor(138, 43, 226); // Purple color
+    doc.rect(0, 0, pageWidth, 25, 'F');
+    
+    // Title
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(24);
+    doc.setFont("helvetica", "bold");
+    doc.text('Oral Health Screening Report', pageWidth/2, 16, { align: 'center' });
+    
+    // Patient Information
+    doc.setTextColor(0, 0, 0);
     doc.setFontSize(12);
-    doc.text(`Submission ID: ${submissionId}`, 10, 25);
-    doc.text(`Details: ${details}`, 10, 35);
-  
-    // Get the image data from the canvas
+    doc.setFont("helvetica", "normal");
+    const currentDate = new Date().toLocaleDateString('en-GB');
+    
+    doc.text(`Name: ${selectedSubmission.name}`, 10, 35);
+    doc.text(`Phone: ${selectedSubmission.email}`, 120, 35);
+    doc.text(`Date: ${currentDate}`, 160, 35);
+    
+    // Screening Report Section
+    doc.setFontSize(14);
+    doc.setFont("helvetica", "bold");
+    doc.text('SCREENING REPORT:', 10, 55);
+    
+    // Get the annotated image from canvas
     const canvas = canvasRef.current;
     if (canvas) {
       const imageData = canvas.toDataURL('image/jpeg', 1.0);
-      const imgProps = doc.getImageProperties(imageData);
-      const pdfWidth = doc.internal.pageSize.getWidth();
-      const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
-      doc.addImage(imageData, 'JPEG', 10, 45, pdfWidth - 20, pdfHeight);
+      const imgWidth = 180;
+      const imgHeight = 120;
+      
+      // Add the annotated image
+      doc.addImage(imageData, 'JPEG', 15, 65, imgWidth, imgHeight);
     }
-  
-    doc.save(`oralvis_report_${submissionId}.pdf`);
+    
+    // Legend/Color coding
+    const legendStartY = 195;
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    
+    let legendX = 10;
+    Object.entries(annotationTypes).forEach(([key, value], index) => {
+      if (index % 4 === 0 && index > 0) {
+        legendX = 10;
+      }
+      
+      // Draw color box
+      doc.setFillColor(value.color.substring(1, 3), value.color.substring(3, 5), value.color.substring(5, 7));
+      doc.rect(legendX, legendStartY + Math.floor(index / 4) * 8, 4, 4, 'F');
+      
+      // Add label
+      doc.setTextColor(0, 0, 0);
+      doc.text(value.label, legendX + 6, legendStartY + Math.floor(index / 4) * 8 + 3);
+      
+      legendX += 45;
+    });
+    
+    // Treatment Recommendations
+    doc.setFontSize(14);
+    doc.setFont("helvetica", "bold");
+    doc.text('TREATMENT RECOMMENDATIONS:', 10, legendStartY + 25);
+    
+    // Get unique annotation types used
+    const usedAnnotations = [...new Set(annotations.map(a => a.annotationType))];
+    let recY = legendStartY + 35;
+    
+    usedAnnotations.forEach((annotationType) => {
+      const info = annotationTypes[annotationType];
+      if (info) {
+        // Color box
+        doc.setFillColor(info.color.substring(1, 3), info.color.substring(3, 5), info.color.substring(5, 7));
+        doc.rect(10, recY, 4, 4, 'F');
+        
+        // Treatment text
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.text(`${info.label}:`, 20, recY + 3);
+        doc.text(info.treatment, 80, recY + 3);
+        
+        recY += 8;
+      }
+    });
+    
+    // Get PDF as base64 string
+    const pdfBase64 = doc.output('datauristring');
+    
+    // Save the PDF locally for user
+    doc.save(`oralvis_report_${selectedSubmission._id}.pdf`);
+    
+    // Save annotations, images, and PDF to backend/S3
+    await saveAnnotations(pdfBase64);
+  };
+
+  const saveAnnotations = async (pdfBase64) => {
+    try {
+      const token = localStorage.getItem('token');
+      const config = {
+        headers: { 'x-auth-token': token },
+      };
+      
+      // Get the annotated image data
+      const canvas = canvasRef.current;
+      const annotatedImageData = canvas.toDataURL('image/jpeg', 1.0);
+      
+      const updateData = {
+        annotations: annotations,
+        status: pdfBase64 ? 'reported' : 'annotated', // If PDF is provided, mark as reported
+        annotatedImage: annotatedImageData
+      };
+
+      // Add PDF data if provided
+      if (pdfBase64) {
+        updateData.reportPdf = pdfBase64;
+      }
+      
+      const response = await axios.put(`http://localhost:5000/api/submissions/${selectedSubmission._id}`, updateData, config);
+      
+      // Update local state with the response data
+      setSubmissions(prev => prev.map(sub => 
+        sub._id === selectedSubmission._id 
+          ? response.data
+          : sub
+      ));
+      
+      if (pdfBase64) {
+        alert('Report generated, PDF uploaded to S3, and annotations saved successfully!');
+      } else {
+        alert('Annotations saved successfully!');
+      }
+    } catch (err) {
+      console.error('Failed to save annotations:', err);
+      alert('Failed to save annotations. Please try again.');
+    }
   };
 
   if (loading) {
@@ -150,8 +486,26 @@ const AdminDashboard = () => {
         <div className="max-w-7xl mx-auto px-6 lg:px-8">
           <div className="flex justify-between items-center py-6">
             <div className="space-y-1">
+              {showAnnotationSection ? (
+                <div className="flex items-center space-x-4">
+                  <button
+                    onClick={handleBackToSubmissions}
+                    className="text-indigo-600 hover:text-indigo-800 flex items-center space-x-2 text-sm font-medium"
+                  >
+                    <span>←</span>
+                    <span>Back to Submissions</span>
+                  </button>
+                  <div>
+                    <h1 className="text-3xl font-bold text-gray-900">Image Annotation</h1>
+                    <p className="text-sm text-gray-600">Review and annotate patient submission</p>
+                  </div>
+                </div>
+              ) : (
+                <div>
               <h1 className="text-3xl font-bold text-gray-900">Admin Dashboard</h1>
               <p className="text-sm text-gray-600">Review and annotate patient submissions</p>
+                </div>
+              )}
             </div>
             <button 
               onClick={handleLogout} 
@@ -163,6 +517,8 @@ const AdminDashboard = () => {
         </div>
       </header>
 
+      {!showAnnotationSection && (
+        <>
       {/* Stats Section */}
       <div className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-6 lg:px-8 py-6">
@@ -173,13 +529,13 @@ const AdminDashboard = () => {
             </div>
             <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
               <div className="text-2xl font-bold text-green-600">
-                {submissions.filter(s => s.status === 'reviewed').length}
+                {submissions.filter(s => s.status === 'reported').length}
               </div>
-              <div className="text-sm text-gray-600">Reviewed</div>
+              <div className="text-sm text-gray-600">Reports Generated</div>
             </div>
             <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
               <div className="text-2xl font-bold text-orange-600">
-                {submissions.filter(s => s.status !== 'reviewed').length}
+                {submissions.filter(s => s.status === 'uploaded').length}
               </div>
               <div className="text-sm text-gray-600">Pending Review</div>
             </div>
@@ -187,7 +543,7 @@ const AdminDashboard = () => {
         </div>
       </div>
 
-      {/* Main Content */}
+          {/* Main Content - Submissions List */}
       <main className="max-w-7xl mx-auto py-8 px-6 lg:px-8">
         <div className="mb-8 bg-white p-6 rounded-xl shadow-sm border border-gray-200">
           <h2 className="text-2xl font-semibold text-gray-800 mb-2">Patient Submissions</h2>
@@ -203,7 +559,7 @@ const AdminDashboard = () => {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 justify-center">
             {submissions.map((submission, index) => (
               <div
                 key={submission._id}
@@ -211,17 +567,21 @@ const AdminDashboard = () => {
                   index % 2 === 0 ? 'bg-white' : 'bg-blue-50'
                 } p-6 rounded-2xl shadow-md border-2 ${
                   index % 2 === 0 ? 'border-gray-200 hover:border-indigo-300' : 'border-blue-200 hover:border-indigo-400'
-                } cursor-pointer hover:shadow-xl transition-all duration-300 transform hover:-translate-y-2`}
+                } cursor-pointer hover:shadow-xl transition-all duration-300 transform hover:-translate-y-2 mx-auto`}
+                style={{ width: '540px' }}
                 onClick={() => handleSelectSubmission(submission)}
               >
                 {/* Status and Date Header */}
                 <div className="flex justify-between items-start mb-6">
                   <span className={`text-xs font-semibold px-4 py-2 rounded-full ${
-                    submission.status === 'reviewed' 
+                    submission.status === 'reported' 
                       ? 'bg-green-100 text-green-700 border-2 border-green-200' 
+                      : submission.status === 'annotated'
+                      ? 'bg-blue-100 text-blue-700 border-2 border-blue-200'
                       : 'bg-orange-100 text-orange-700 border-2 border-orange-200'
                   }`}>
-                    {submission.status === 'reviewed' ? '✅ Reviewed' : '⏳ Pending'}
+                    {submission.status === 'reported' ? '✅ Report Ready' : 
+                     submission.status === 'annotated' ? '🔍 Reviewed' : '⏳ Pending'}
                   </span>
                   <div className="text-right">
                     <div className="text-xs text-gray-500 bg-gray-100 px-3 py-1 rounded-lg">
@@ -242,14 +602,20 @@ const AdminDashboard = () => {
                   </div>
                 </div>
 
-                {/* Image Section */}
+                {/* Image Section - Fixed Dimensions */}
                 <div className="relative group mb-6">
                   <div className="bg-gray-100 p-2 rounded-xl">
+                    <div 
+                      className="rounded-lg overflow-hidden border border-gray-300 bg-white mx-auto"
+                      style={{ width: '500px', height: '300px' }}
+                    >
                     <img
                       src={submission.originalImage}
                       alt="Patient Submission"
-                      className="w-full h-48 rounded-lg object-cover border border-gray-300"
+                        className="w-full h-full object-cover"
+                        style={{ width: '500px', height: '300px' }}
                     />
+                    </div>
                   </div>
                   <div className="absolute inset-2 bg-black bg-opacity-0 group-hover:bg-opacity-20 transition-all duration-300 rounded-lg flex items-center justify-center">
                     <span className="text-white font-semibold opacity-0 group-hover:opacity-100 bg-indigo-600 px-4 py-2 rounded-full text-sm shadow-lg">
@@ -269,59 +635,149 @@ const AdminDashboard = () => {
           </div>
         )}
       </main>
+        </>
+      )}
 
-      {/* Annotation Modal */}
-      {selectedSubmission && (
-        <div className="fixed inset-0 bg-gray-800 bg-opacity-75 flex justify-center items-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-lg p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-            <h3 className="text-2xl font-bold mb-4">Annotate Submission</h3>
-            <div className="mb-4">
-              <p className="text-sm text-gray-600 mb-2">
-                <span className="font-medium">Patient Details:</span> {selectedSubmission.details}
-              </p>
-              <p className="text-xs text-gray-500">
-                <span className="font-medium">Submitted:</span> {new Date(selectedSubmission.submissionDate).toLocaleDateString()}
-              </p>
-            </div>
-            
-            <div className="mb-4 flex items-center space-x-3">
-              <span className="text-sm font-medium text-gray-700">Annotation Tools:</span>
-              <button
-                onClick={() => setLines([])}
-                className="text-xs bg-gray-100 text-gray-700 px-3 py-1 rounded-md hover:bg-gray-200 transition duration-200"
-              >
-                Clear All
-              </button>
-              <span className="text-xs text-gray-500">Draw directly on the image to annotate</span>
-            </div>
+      {/* Annotation Section */}
+      {showAnnotationSection && selectedSubmission && (
+        <main className="max-w-7xl mx-auto py-8 px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            {/* Left Column - Patient Info */}
+            <div className="lg:col-span-1">
+              <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-6">
+                <h3 className="text-lg font-semibold text-gray-800 mb-4">Patient Information</h3>
+                <div className="space-y-3">
+                  <div>
+                    <span className="text-sm font-medium text-gray-600">Name:</span>
+                    <p className="text-gray-900">{selectedSubmission.name}</p>
+                  </div>
+                  <div>
+                    <span className="text-sm font-medium text-gray-600">Email:</span>
+                    <p className="text-gray-900">{selectedSubmission.email}</p>
+                  </div>
+                  <div>
+                    <span className="text-sm font-medium text-gray-600">Details:</span>
+                    <p className="text-gray-900 text-sm">{selectedSubmission.details}</p>
+                  </div>
+                  <div>
+                    <span className="text-sm font-medium text-gray-600">Status:</span>
+                    <span className={`text-xs font-semibold px-3 py-1 rounded-full ml-2 ${
+                      selectedSubmission.status === 'reported' 
+                        ? 'bg-green-100 text-green-700' 
+                        : selectedSubmission.status === 'annotated'
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-orange-100 text-orange-700'
+                    }`}>
+                      {selectedSubmission.status === 'reported' ? '✅ Report Ready' : 
+                       selectedSubmission.status === 'annotated' ? '🔍 Reviewed' : '⏳ Pending'}
+                    </span>
+                  </div>
+                </div>
+              </div>
 
-            <div className="relative border border-gray-300 rounded-md bg-gray-50">
-              <canvas
-                ref={canvasRef}
-                className="w-full h-auto rounded-md cursor-crosshair"
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseUp} // Stop drawing if mouse leaves canvas
-              ></canvas>
-            </div>
-            <div className="mt-6 flex justify-between items-center">
+              {/* Annotation Tools */}
+              <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-6">
+                <h3 className="text-lg font-semibold text-gray-800 mb-4">Annotation Tools</h3>
+                
+                {/* Tool Selection */}
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Drawing Tool</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {['rectangle', 'circle', 'freehand'].map((tool) => (
+                      <button
+                        key={tool}
+                        onClick={() => setCurrentTool(tool)}
+                        className={`p-2 text-xs font-medium rounded-lg border-2 transition-all ${
+                          currentTool === tool
+                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                            : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300'
+                        }`}
+                      >
+                        {tool === 'rectangle' ? '⬛' : tool === 'circle' ? '⭕' : '✏️'} {tool}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Annotation Type Selection */}
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Annotation Type</label>
+                  <div className="space-y-2">
+                    {Object.entries(annotationTypes).map(([key, value]) => (
+                      <button
+                        key={key}
+                        onClick={() => setCurrentAnnotationType(key)}
+                        className={`w-full p-2 text-xs font-medium rounded-lg border-2 transition-all text-left flex items-center space-x-2 ${
+                          currentAnnotationType === key
+                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                            : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300'
+                        }`}
+        >
+          <div 
+                          className="w-4 h-4 rounded"
+                          style={{ backgroundColor: value.color }}
+                        ></div>
+                        <span>{value.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
+                <h3 className="text-lg font-semibold text-gray-800 mb-4">Actions</h3>
+                <div className="space-y-3">
+                  <button
+                    onClick={() => saveAnnotations()}
+                    className="w-full bg-indigo-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-indigo-700 transition duration-200"
+                  >
+                    💾 Save Annotations
+                  </button>
               <button
-                onClick={handleGeneratePdf}
-                className="bg-green-600 text-white font-semibold py-2 px-6 rounded-md hover:bg-green-700 transition duration-300 flex items-center space-x-2"
-              >
-                <span>📄</span>
-                <span>Generate PDF Report</span>
+                    onClick={handleGeneratePdf}
+                    className="w-full bg-green-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-green-700 transition duration-200"
+                  >
+                    📄 Generate Report
+                  </button>
+                  <button
+                    onClick={() => setAnnotations([])}
+                    className="w-full bg-gray-500 text-white font-semibold py-2 px-4 rounded-lg hover:bg-gray-600 transition duration-200"
+                  >
+                    🗑️ Clear All
               </button>
-              <button
-                onClick={() => setSelectedSubmission(null)}
-                className="bg-gray-500 text-white font-semibold py-2 px-6 rounded-md hover:bg-gray-600 transition duration-300"
-              >
-                Close
-              </button>
+                </div>
             </div>
           </div>
-        </div>
+        
+            {/* Right Column - Canvas */}
+            <div className="lg:col-span-2">
+              <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
+                <h3 className="text-lg font-semibold text-gray-800 mb-4">Image Annotation Canvas</h3>
+                <div className="flex justify-center">
+                  <canvas
+                    ref={canvasRef}
+                    width={600}
+                    height={400}
+                    onMouseDown={handleMouseDown}
+                    onMouseMove={handleMouseMove}
+                    onMouseUp={handleMouseUp}
+                    className="border-2 border-gray-300 rounded-lg cursor-crosshair bg-gray-50"
+                    style={{ maxWidth: '100%', height: 'auto' }}
+                  />
+                </div>
+                
+                {/* Canvas Instructions */}
+                <div className="mt-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                  <p className="text-sm text-blue-800">
+                    <strong>Instructions:</strong> Select a tool and annotation type, then draw on the image above. 
+                    Use rectangle/circle for areas, freehand for precise marking.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
       )}
     </div>
   );
