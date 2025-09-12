@@ -9,7 +9,11 @@ const PatientDashboard = () => {
     email: '',
     details: ''
   });
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState({
+    upper: null,
+    front: null,
+    lower: null
+  });
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [submissions, setSubmissions] = useState([]);
@@ -55,12 +59,28 @@ const PatientDashboard = () => {
     setLoading(true);
     setMessage('');
     
+    // Check if at least one image is uploaded
+    const uploadedFiles = Object.values(files).filter(file => file !== null);
+    if (uploadedFiles.length === 0) {
+      setMessage('Please upload at least one dental photo.');
+      setLoading(false);
+      return;
+    }
+    
     try {
       const token = localStorage.getItem('token');
       
-      // Create a FormData object to send both the file and text data
+      // Create a FormData object to send both files and text data
       const submitFormData = new FormData();
-      submitFormData.append('photo', file);
+      
+      // Append files with their labels
+      Object.entries(files).forEach(([label, file]) => {
+        if (file) {
+          submitFormData.append('photos', file);
+          submitFormData.append('labels', label);
+        }
+      });
+      
       submitFormData.append('name', formData.name);
       submitFormData.append('patientId', formData.patientId);
       submitFormData.append('email', formData.email);
@@ -74,21 +94,27 @@ const PatientDashboard = () => {
       };
 
       const response = await axios.post('http://localhost:5000/api/submissions', submitFormData, config);
-      setMessage('Submission successful! Your photo is under review.');
+      setMessage(`Submission successful! ${uploadedFiles.length} photo(s) uploaded and under review.`);
       setFormData({
         name: '',
         patientId: '',
         email: '',
         details: ''
       });
-      setFile(null);
+      setFiles({
+        upper: null,
+        front: null,
+        lower: null
+      });
       
       // Add the new submission to the list
       setSubmissions([response.data, ...submissions]);
       
-      // Reset file input
-      const fileInput = document.querySelector('input[type="file"]');
-      if (fileInput) fileInput.value = '';
+      // Reset file inputs
+      const fileInputs = document.querySelectorAll('input[type="file"]');
+      fileInputs.forEach(input => {
+        input.value = '';
+      });
       
     } catch (err) {
       console.error(err);
@@ -222,22 +248,81 @@ const PatientDashboard = () => {
                 </div>
               </div>
 
-              {/* Photo Upload Section */}
-              <div className="bg-gray-50 p-6 rounded-xl border-2 border-dashed border-gray-300 hover:border-indigo-400 transition-colors">
-                <label htmlFor="photo" className="block text-lg font-semibold text-gray-800 mb-3">
-                  📸 Upload Dental Photo *
-                </label>
-                <input
-                  id="photo"
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setFile(e.target.files[0])}
-                  required
-                  className="block w-full text-sm text-gray-600 file:mr-4 file:py-3 file:px-6 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-500 file:text-white hover:file:bg-indigo-600 border border-gray-300 rounded-lg p-3 bg-white"
-                />
-                <div className="mt-3 flex items-start space-x-2">
+              {/* Multi-Photo Upload Section */}
+              <div className="bg-gradient-to-br from-blue-50 to-indigo-50 p-6 rounded-xl border-2 border-indigo-200">
+                <div className="flex items-center mb-4">
+                  <span className="text-2xl mr-2">📸</span>
+                  <h3 className="text-lg font-semibold text-gray-800">Upload Dental Photos</h3>
+                </div>
+                <p className="text-sm text-gray-600 mb-6">Upload 1-3 photos showing different angles (at least 1 required)</p>
+                
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Upper Teeth */}
+                  <div className="bg-white p-4 rounded-lg border-2 border-dashed border-gray-300 hover:border-indigo-400 transition-colors">
+                    <div className="text-center mb-3">
+                      <span className="text-3xl">🦷</span>
+                      <p className="text-sm font-semibold text-gray-700 mt-1">Upper Teeth</p>
+                    </div>
+                    <input
+                      id="upper"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setFiles({...files, upper: e.target.files[0]})}
+                      className="block w-full text-xs text-gray-600 file:mr-2 file:py-2 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-500 file:text-white hover:file:bg-indigo-600 border border-gray-300 rounded p-2"
+                    />
+                    {files.upper && (
+                      <div className="mt-2 text-center">
+                        <p className="text-xs text-green-600">✅ Uploaded</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Front Teeth */}
+                  <div className="bg-white p-4 rounded-lg border-2 border-dashed border-gray-300 hover:border-indigo-400 transition-colors">
+                    <div className="text-center mb-3">
+                      <span className="text-3xl">😁</span>
+                      <p className="text-sm font-semibold text-gray-700 mt-1">Front View</p>
+                    </div>
+                    <input
+                      id="front"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setFiles({...files, front: e.target.files[0]})}
+                      className="block w-full text-xs text-gray-600 file:mr-2 file:py-2 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-500 file:text-white hover:file:bg-indigo-600 border border-gray-300 rounded p-2"
+                    />
+                    {files.front && (
+                      <div className="mt-2 text-center">
+                        <p className="text-xs text-green-600">✅ Uploaded</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Lower Teeth */}
+                  <div className="bg-white p-4 rounded-lg border-2 border-dashed border-gray-300 hover:border-indigo-400 transition-colors">
+                    <div className="text-center mb-3">
+                      <span className="text-3xl">🦷</span>
+                      <p className="text-sm font-semibold text-gray-700 mt-1">Lower Teeth</p>
+                    </div>
+                    <input
+                      id="lower"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setFiles({...files, lower: e.target.files[0]})}
+                      className="block w-full text-xs text-gray-600 file:mr-2 file:py-2 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-500 file:text-white hover:file:bg-indigo-600 border border-gray-300 rounded p-2"
+                    />
+                    {files.lower && (
+                      <div className="mt-2 text-center">
+                        <p className="text-xs text-green-600">✅ Uploaded</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                
+                <div className="mt-4 flex items-start space-x-2">
                   <span className="text-indigo-500 mt-0.5">💡</span>
-                  <p className="text-sm text-gray-600">Please upload a clear, well-lit photo of your teeth or dental concern (JPG, PNG formats accepted)</p>
+                  <p className="text-sm text-gray-600">
+                    Upload clear, well-lit photos from different angles. This helps dentists provide comprehensive assessments.
+                  </p>
                 </div>
               </div>
 
@@ -266,7 +351,7 @@ const PatientDashboard = () => {
                 <div className="text-center">
                   <button
                     type="submit"
-                    disabled={loading || !file || !formData.name || !formData.patientId || !formData.email || !formData.details}
+                    disabled={loading || Object.values(files).every(f => f === null) || !formData.name || !formData.patientId || !formData.email || !formData.details}
                     className="px-12 py-4 bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-bold rounded-xl hover:from-indigo-700 hover:to-blue-700 focus:outline-none focus:ring-4 focus:ring-indigo-300 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 shadow-lg transform hover:scale-105 text-lg"
                   >
                     {loading ? (

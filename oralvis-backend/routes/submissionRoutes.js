@@ -43,7 +43,7 @@ const storage = useS3
       }
     });
 
-// Configure Multer
+// Configure Multer for multiple files
 const upload = multer({
   storage: storage,
   fileFilter: function (req, file, cb) {
@@ -55,7 +55,8 @@ const upload = multer({
     }
   },
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10MB limit
+    fileSize: 10 * 1024 * 1024, // 10MB limit per file
+    files: 3, // Maximum 3 files
   }
 });
 
@@ -78,7 +79,7 @@ router.post(
   '/',
   [
     auth, 
-    upload.single('photo'), 
+    upload.array('photos', 3), // Accept up to 3 files with field name 'photos'
     handleMulterError,
     [
       check('name', 'Name is required').not().isEmpty(),
@@ -88,9 +89,9 @@ router.post(
     ]
   ],
   async (req, res) => {
-    console.log('=== Submission Route Debug ===');
+    console.log('=== Multi-Image Submission Route Debug ===');
     console.log('req.body:', req.body);
-    console.log('req.file:', req.file);
+    console.log('req.files:', req.files);
     console.log('AWS_ACCESS_KEY_ID configured:', !!process.env.AWS_ACCESS_KEY_ID);
     console.log('S3_BUCKET_NAME configured:', !!process.env.S3_BUCKET_NAME);
     
@@ -100,30 +101,45 @@ router.post(
       return res.status(400).json({ errors: errors.array() });
     }
 
-    // Check if file was uploaded
-    if (!req.file) {
-      console.log('No file uploaded or multer failed');
-      return res.status(400).json({ errors: [{ msg: 'Photo upload failed or no file provided' }] });
+    // Check if files were uploaded
+    if (!req.files || req.files.length === 0) {
+      console.log('No files uploaded or multer failed');
+      return res.status(400).json({ errors: [{ msg: 'At least one photo is required' }] });
     }
 
     try {
-      // Get the image URL based on storage type
-      const originalImage = useS3 
-        ? req.file.location  // S3 URL
-        : `http://localhost:${process.env.PORT || 5000}/uploads/${req.file.filename}`; // Local URL
+      // Process uploaded files with their labels
+      const labels = Array.isArray(req.body.labels) ? req.body.labels : [req.body.labels];
+      const originalImages = [];
 
-      console.log('Creating submission with file location:', originalImage);
+      req.files.forEach((file, index) => {
+        const imageUrl = useS3 
+          ? file.location  // S3 URL
+          : `http://localhost:${process.env.PORT || 5000}/uploads/${file.filename}`; // Local URL
+        
+        originalImages.push({
+          url: imageUrl,
+          label: labels[index] || 'unknown'
+        });
+      });
+
+      console.log('Creating submission with files:', originalImages);
+      
+      // Create submission with new multi-image format
       const newSubmission = new Submission({
         patient: req.user.id,
         name: req.body.name,
         patientId: req.body.patientId,
         email: req.body.email,
         details: req.body.details,
-        originalImage: originalImage,
+        originalImages: originalImages,
+        // Keep backward compatibility - use first image as primary
+        originalImage: originalImages[0]?.url,
       });
 
       const submission = await newSubmission.save();
-      console.log('Submission created successfully:', submission._id);
+      console.log('Multi-image submission created successfully:', submission._id);
+      console.log('Images saved:', originalImages.length);
       res.json(submission);
     } catch (err) {
       console.error('Error creating submission:', err.message);
