@@ -20,6 +20,7 @@ const AdminDashboard = () => {
   const [imageScale, setImageScale] = useState({ scale: 1, offsetX: 0, offsetY: 0, drawWidth: 600, drawHeight: 400 });
   const [customNotes, setCustomNotes] = useState('');
   const [annotationNotes, setAnnotationNotes] = useState({});
+  const [stagedAnnotatedImages, setStagedAnnotatedImages] = useState({}); // label -> {url, annotations}
 
   // Annotation types with colors matching the demo
   const annotationTypes = {
@@ -272,6 +273,7 @@ const AdminDashboard = () => {
     setAnnotations([]);
     setCustomNotes('');
     setAnnotationNotes({});
+    setStagedAnnotatedImages({});
     setIsDrawing(false);
     setStartPos(null);
   };
@@ -343,6 +345,29 @@ const AdminDashboard = () => {
       };
       setAnnotations([...annotations, newAnnotation]);
     }
+  };
+
+  // Capture current canvas and annotations into a local staging map for the current image
+  const stageCurrentImage = () => {
+    if (!selectedSubmission) return;
+    const currentImage = getCurrentImage();
+    if (!currentImage) return;
+    const canvas = canvasRef.current;
+    // Safeguard if canvas not ready
+    let dataUrl = null;
+    if (canvas) {
+      try {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      } catch (_) {}
+    }
+    setStagedAnnotatedImages(prev => ({
+      ...prev,
+      [currentImage.label]: {
+        url: dataUrl,
+        label: currentImage.label,
+        annotations: annotations
+      }
+    }));
   };
 
   const redrawCanvas = (currentPos) => {
@@ -510,11 +535,15 @@ const AdminDashboard = () => {
     if (images.length > 1) {
       // Multi-image submission - generate all images with annotations
       const promises = images.map(async (img) => {
-        // Use live annotations from the current canvas for the selected image,
-        // and saved annotations for the others
-        const isCurrent = img.label === (images[selectedImageIndex]?.label);
         const stored = annotatedImages.find(aImg => aImg.label === img.label);
-        const annos = isCurrent ? annotations : (stored?.annotations || []);
+        const staged = stagedAnnotatedImages[img.label];
+        // Prefer staged data URL if available (exact preview), otherwise draw overlays
+        if (staged && staged.url) {
+          return staged.url;
+        }
+        const annos = (staged?.annotations && staged.annotations.length > 0)
+          ? staged.annotations
+          : (stored?.annotations || []);
         return await generateImageWithAnnotations(img.url, annos);
       });
       
@@ -692,28 +721,29 @@ const AdminDashboard = () => {
       
       if (images.length > 1) {
         // Multi-image format - save annotations for specific image
-        const existingAnnotatedImages = selectedSubmission.annotatedImages || [];
-        
-        // Update or add annotations for current image
-        const updatedAnnotatedImages = [...existingAnnotatedImages];
-        const existingImageIndex = updatedAnnotatedImages.findIndex(img => img.label === currentImage.label);
-        
-        if (existingImageIndex >= 0) {
-          // Update existing annotated image
-          updatedAnnotatedImages[existingImageIndex] = {
-            url: annotatedImageData,
-            label: currentImage.label,
-            annotations: annotations
+        // Stage the current image first
+        stageCurrentImage();
+
+        // Merge server state + all staged images so all three are saved together
+        const mapByLabel = {};
+        (selectedSubmission.annotatedImages || []).forEach(ai => { mapByLabel[ai.label] = ai; });
+        Object.keys(stagedAnnotatedImages).forEach(label => {
+          mapByLabel[label] = {
+            url: stagedAnnotatedImages[label].url || mapByLabel[label]?.url || annotatedImageData,
+            label,
+            annotations: stagedAnnotatedImages[label].annotations || mapByLabel[label]?.annotations || []
           };
-        } else {
-          // Add new annotated image
-          updatedAnnotatedImages.push({
-            url: annotatedImageData,
-            label: currentImage.label,
-            annotations: annotations
-          });
-        }
-        
+        });
+        // Ensure current image label is included even if not staged for some reason
+        const currLabel = currentImage.label;
+        mapByLabel[currLabel] = {
+          url: stagedAnnotatedImages[currLabel]?.url || annotatedImageData,
+          label: currLabel,
+          annotations: stagedAnnotatedImages[currLabel]?.annotations || annotations
+        };
+
+        const updatedAnnotatedImages = Object.values(mapByLabel);
+
         updateData = {
           annotatedImages: updatedAnnotatedImages,
           status: pdfBase64 ? 'reported' : 'annotated',
@@ -1017,6 +1047,8 @@ const AdminDashboard = () => {
                           <button
                             key={index}
                             onClick={() => {
+                              // Stage current before switching
+                              stageCurrentImage();
                               setSelectedImageIndex(index);
                               // Load annotations for this image
                               const imageAnnotations = selectedSubmission.annotatedImages?.find(aImg => 

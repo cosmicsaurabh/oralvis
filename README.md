@@ -13,13 +13,6 @@ A full-stack MERN (MongoDB, Express, React, Node.js) application for dental heal
 
 ## Demo Credentials
 
-### Admin Account
-- Email: `admin@oralvis.com`
-- Password: `admin123`
-
-### Patient Account  
-- Email: `patient@oralvis.com`
-- Password: `patient123`
 
 ## Setup Instructions
 

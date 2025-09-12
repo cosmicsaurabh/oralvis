@@ -207,7 +207,7 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(403).json({ msg: 'Access denied. Admin required.' });
     }
 
-    const { annotations, status, annotatedImage, reportPdf } = req.body;
+    const { annotations, status, annotatedImage, annotatedImages, reportPdf, customNotes, annotationNotes } = req.body;
     
     // Find the submission
     let submission = await Submission.findById(req.params.id);
@@ -215,66 +215,102 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(404).json({ msg: 'Submission not found' });
     }
 
-    // Handle annotated image upload to S3
+    // Handle annotated image upload to S3 (single - backward compatibility)
     let annotatedImageUrl = null;
     if (annotatedImage && annotatedImage.startsWith('data:image')) {
-      try {
-        // Extract base64 data
-        const base64Data = annotatedImage.replace(/^data:image\/\w+;base64,/, '');
-        const buffer = Buffer.from(base64Data, 'base64');
-        
-        // Upload to S3
-        const key = `annotated-images/${Date.now()}-${req.params.id}-annotated.jpg`;
-        const uploadParams = {
-          Bucket: process.env.S3_BUCKET_NAME,
-          Key: key,
-          Body: buffer,
-          ContentType: 'image/jpeg'
-        };
+      if (useS3) {
+        try {
+          const base64Data = annotatedImage.replace(/^data:image\/\w+;base64,/, '');
+          const buffer = Buffer.from(base64Data, 'base64');
+          const key = `annotated-images/${Date.now()}-${req.params.id}-annotated.jpg`;
+          const uploadParams = {
+            Bucket: process.env.S3_BUCKET_NAME,
+            Key: key,
+            Body: buffer,
+            ContentType: 'image/jpeg'
+          };
+          const command = new PutObjectCommand(uploadParams);
+          await s3.send(command);
+          annotatedImageUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION || 'ap-southeast-2'}.amazonaws.com/${key}`;
+        } catch (uploadError) {
+          console.error('Failed to upload annotated image to S3:', uploadError);
+          return res.status(500).json({ msg: 'Failed to upload annotated image' });
+        }
+      } else {
+        // If S3 not configured, persist base64 directly
+        annotatedImageUrl = annotatedImage;
+      }
+    }
 
-        const command = new PutObjectCommand(uploadParams);
-        await s3.send(command);
-        
-        // Construct the S3 URL
-        annotatedImageUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION || 'ap-southeast-2'}.amazonaws.com/${key}`;
-      } catch (uploadError) {
-        console.error('Failed to upload annotated image to S3:', uploadError);
-        return res.status(500).json({ msg: 'Failed to upload annotated image' });
+    // Handle multiple annotated images (upper/front/lower)
+    let processedAnnotatedImages = null;
+    if (Array.isArray(annotatedImages) && annotatedImages.length > 0) {
+      processedAnnotatedImages = [];
+      for (let i = 0; i < annotatedImages.length; i++) {
+        const img = annotatedImages[i] || {};
+        let url = img.url;
+        if (url && url.startsWith('data:image')) {
+          if (useS3) {
+            try {
+              const base64 = url.replace(/^data:image\/\w+;base64,/, '');
+              const buffer = Buffer.from(base64, 'base64');
+              const key = `annotated-images/${Date.now()}-${req.params.id}-${img.label || i}.jpg`;
+              const uploadParams = {
+                Bucket: process.env.S3_BUCKET_NAME,
+                Key: key,
+                Body: buffer,
+                ContentType: 'image/jpeg'
+              };
+              const command = new PutObjectCommand(uploadParams);
+              await s3.send(command);
+              url = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION || 'ap-southeast-2'}.amazonaws.com/${key}`;
+            } catch (errUpload) {
+              console.error('Failed to upload one of the annotated images:', errUpload);
+              return res.status(500).json({ msg: 'Failed to upload annotated images' });
+            }
+          } // else keep base64 url as-is when S3 disabled
+        }
+        processedAnnotatedImages.push({
+          url,
+          label: img.label,
+          annotations: Array.isArray(img.annotations) ? img.annotations : []
+        });
       }
     }
 
     // Handle PDF upload to S3 if provided
     let reportPdfUrl = null;
     if (reportPdf && reportPdf.startsWith('data:application/pdf')) {
-      try {
-        // Extract base64 data
-        const base64Data = reportPdf.replace(/^data:application\/pdf;base64,/, '');
-        const buffer = Buffer.from(base64Data, 'base64');
-        
-        // Upload to S3
-        const key = `reports/${Date.now()}-${req.params.id}-report.pdf`;
-        const uploadParams = {
-          Bucket: process.env.S3_BUCKET_NAME,
-          Key: key,
-          Body: buffer,
-          ContentType: 'application/pdf'
-        };
-
-        const command = new PutObjectCommand(uploadParams);
-        await s3.send(command);
-        
-        // Construct the S3 URL
-        reportPdfUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION || 'ap-southeast-2'}.amazonaws.com/${key}`;
-      } catch (uploadError) {
-        console.error('Failed to upload PDF to S3:', uploadError);
-        return res.status(500).json({ msg: 'Failed to upload PDF report' });
+      if (useS3) {
+        try {
+          const base64Data = reportPdf.replace(/^data:application\/pdf;base64,/, '');
+          const buffer = Buffer.from(base64Data, 'base64');
+          const key = `reports/${Date.now()}-${req.params.id}-report.pdf`;
+          const uploadParams = {
+            Bucket: process.env.S3_BUCKET_NAME,
+            Key: key,
+            Body: buffer,
+            ContentType: 'application/pdf'
+          };
+          const command = new PutObjectCommand(uploadParams);
+          await s3.send(command);
+          reportPdfUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION || 'ap-southeast-2'}.amazonaws.com/${key}`;
+        } catch (uploadError) {
+          console.error('Failed to upload PDF to S3:', uploadError);
+          return res.status(500).json({ msg: 'Failed to upload PDF report' });
+        }
+      } else {
+        reportPdfUrl = reportPdf;
       }
     }
 
     // Update the submission fields
-    if (annotations) submission.annotations = annotations;
+    if (annotations) submission.annotations = annotations; // backward compatibility
     if (status) submission.status = status;
-    if (annotatedImageUrl) submission.annotatedImage = annotatedImageUrl;
+    if (annotatedImageUrl) submission.annotatedImage = annotatedImageUrl; // backward compatibility
+    if (processedAnnotatedImages) submission.annotatedImages = processedAnnotatedImages;
+    if (typeof customNotes === 'string') submission.customNotes = customNotes;
+    if (annotationNotes && typeof annotationNotes === 'object') submission.annotationNotes = annotationNotes;
     if (reportPdfUrl) submission.reportPdf = reportPdfUrl;
 
     await submission.save();
