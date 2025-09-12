@@ -21,7 +21,6 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-auth-token']
 }));
-app.options('*', cors());
 
 app.get('/', (req, res) => res.send('API Running'));
 
