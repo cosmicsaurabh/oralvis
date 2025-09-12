@@ -17,10 +17,11 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // Trust reverse proxy (for correct protocol/host when behind Render/NGINX)
 app.set('trust proxy', 1);
 app.use(cors({
-  origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'],
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  origin: '*',
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-auth-token']
 }));
+app.options('*', cors());
 
 app.get('/', (req, res) => res.send('API Running'));
 
