@@ -113,9 +113,10 @@ router.post(
       const originalImages = [];
 
       req.files.forEach((file, index) => {
+        // Build absolute URL for local uploads using request host/protocol
         const imageUrl = useS3 
           ? file.location  // S3 URL
-          : `http://localhost:${process.env.PORT || 5000}/uploads/${file.filename}`; // Local URL
+          : `${req.protocol}://${req.get('host')}/uploads/${file.filename}`; // Local URL
         
         originalImages.push({
           url: imageUrl,

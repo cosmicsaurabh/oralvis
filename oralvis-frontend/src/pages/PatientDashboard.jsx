@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
+import api from '../api';
 import { useNavigate } from 'react-router-dom';
 
 const PatientDashboard = () => {
@@ -40,7 +40,7 @@ const PatientDashboard = () => {
         const config = {
           headers: { 'x-auth-token': token },
         };
-        const response = await axios.get('http://localhost:5000/api/submissions', config);
+        const response = await api.get('/api/submissions', config);
         setSubmissions(response.data);
       } catch (err) {
         console.error('Failed to fetch submissions:', err.response?.data?.msg || err);
@@ -93,7 +93,7 @@ const PatientDashboard = () => {
         },
       };
 
-      const response = await axios.post('http://localhost:5000/api/submissions', submitFormData, config);
+      const response = await api.post('/api/submissions', submitFormData, config);
       setMessage(`Submission successful! ${uploadedFiles.length} photo(s) uploaded and under review.`);
       setFormData({
         name: '',

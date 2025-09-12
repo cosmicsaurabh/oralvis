@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import axios from 'axios';
+import api from '../api';
 import { useNavigate } from 'react-router-dom';
 import jsPDF from 'jspdf';
 
@@ -81,7 +81,7 @@ const AdminDashboard = () => {
           headers: { 'x-auth-token': token },
         };
         console.log('Fetching submissions...');
-        const response = await axios.get('http://localhost:5000/api/submissions', config);
+        const response = await api.get('/api/submissions', config);
         console.log('Submissions fetched:', response.data);
         setSubmissions(response.data);
       } catch (err) {
@@ -769,7 +769,7 @@ const AdminDashboard = () => {
         updateData.reportPdf = pdfBase64;
       }
       
-      const response = await axios.put(`http://localhost:5000/api/submissions/${selectedSubmission._id}`, updateData, config);
+      const response = await api.put(`/api/submissions/${selectedSubmission._id}`, updateData, config);
       
       // Update local state with the response data
       setSubmissions(prev => prev.map(sub => 
